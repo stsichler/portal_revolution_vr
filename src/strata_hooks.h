@@ -50,7 +50,7 @@ namespace StrataHooks
 {
     // strata_hooks.cpp: the views, the HUD, the network fields, Init.
     extern Game *g_StrataGame;
-    extern void *g_ViewModelOwner; // the player, as last seen by hkCalcViewModelView
+    extern void *g_ViewModelOwner; // the player, see SeePlayer
     // The eyes are rendered and the viewmodel is in the hand.
     bool VRViewActive();
     // MinHook: creates and enables the hook, with a line in the log.
@@ -122,7 +122,10 @@ namespace StrataHooks
     // strata_gun.cpp: the gun in the hand, its muzzle, the shot, the aim and the laser.
     using tCalcViewModelView = void (*)(void *thisptr, void *owner, const Vector &eyePosition, const QAngle &eyeAngles);
     extern tCalcViewModelView oCalcViewModelView;
-    extern Vector g_EyePosition; // of the player in the game, as last seen by hkCalcViewModelView
+    extern Vector g_EyePosition; // of the player in the game, see SeePlayer
+    // The player and its eye in the game this frame (g_ViewModelOwner, g_EyePosition, g_GameEye*):
+    // by hkCalcViewModelView, by hkRenderView where there is no viewmodel (maps without the gun).
+    void SeePlayer(void *player, const Vector &eyePosition);
     extern Vector g_Muzzle;
     extern bool g_MuzzleValid;
     extern bool g_ShotFromEyes;

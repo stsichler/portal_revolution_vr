@@ -10,6 +10,7 @@
 #include <iterator>
 #include "MinHook.h"
 #include "game.h"
+#include "log.h"
 #include "sdk.h"
 #include "vr.h"
 
@@ -45,7 +46,7 @@ namespace StrataHooks
     const uint8_t *g_GameEyeExit = nullptr;
 
     Game *g_StrataGame = nullptr;
-    void *g_ViewModelOwner = nullptr; // the player, as last seen by hkCalcViewModelView
+    void *g_ViewModelOwner = nullptr; // the player, see SeePlayer
 
     // CVRenderView (engine.dll) [41] VGui_Paint(mode), calls EngineVGui()->Paint(mode). From
     // RenderView with PAINT_INGAMEPANELS: the HUD, into a texture. From Render with PAINT_UIPANELS
@@ -371,6 +372,21 @@ namespace StrataHooks
         }
 
         const Vector position = view.origin;
+        // Without a viewmodel hkCalcViewModelView hasn't seen the player: the view is its eye.
+        // The first change in the log, the later ones (with and without one) in the verbose log.
+        const bool noViewModel = !g_Gun.viewModel;
+        if (noViewModel)
+        {
+            void *player = g_StrataGame->GetClientEntity(g_StrataGame->m_EngineClient->GetLocalPlayer());
+            SeePlayer(player && *static_cast<void ***>(player) == g_PortalPlayerVTable ? player : nullptr, position);
+        }
+        static bool hadNoViewModel = false, loggedViewModel = false;
+        if (noViewModel != hadNoViewModel && (!loggedViewModel || VerboseLog()))
+        {
+            std::cout << (noViewModel ? "[Arms] no viewmodel: player and eye taken from the view\n" : "[Arms] viewmodel back\n");
+            loggedViewModel = true;
+        }
+        hadNoViewModel = noViewModel;
         ++g_PortalPassage.frames;
         FollowPortalPassage(position, vr->m_SetupOrigin);
         // Normally done with the viewmodel, which is placed earlier in the frame.

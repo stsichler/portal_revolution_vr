@@ -171,7 +171,7 @@ namespace StrataHooks
     Vector g_Muzzle;
     bool g_MuzzleValid = false;
 
-    Vector g_EyePosition; // of the player in the game, as last seen by hkCalcViewModelView
+    Vector g_EyePosition; // of the player in the game, see SeePlayer
     Vector g_ShotStart; // where the shot starts, see UpdateShotStart
     bool g_ShotFromEyes = false; // see UpdateShotStart
     Vector g_Aim; // where the shot would land, see UpdateAim
@@ -186,14 +186,19 @@ namespace StrataHooks
         return target && memcmp(target, kTraceFirePortal_Start, sizeof(kTraceFirePortal_Start)) == 0 ? target : nullptr;
     }
 
+    void SeePlayer(void *player, const Vector &eyePosition)
+    {
+        g_ViewModelOwner = player;
+        g_EyePosition = eyePosition;
+        const bool portalPlayer = player && *static_cast<void ***>(player) == g_PortalPlayerVTable;
+        g_GameEyeThrough = portalPlayer && static_cast<uint8_t *>(player)[kPlayer_ViewThroughPortal];
+        g_GameEyeExit = g_GameEyeThrough ? *reinterpret_cast<uint8_t **>(static_cast<uint8_t *>(player) + kPlayer_ViewExitPortal) : nullptr;
+    }
+
     // The viewmodel (portal gun) sits in the right hand instead of in front of the head.
     void hkCalcViewModelView(void *thisptr, void *owner, const Vector &eyePosition, const QAngle &eyeAngles)
     {
-        g_ViewModelOwner = owner;
-        g_EyePosition = eyePosition;
-        const bool portalPlayer = owner && *static_cast<void ***>(owner) == g_PortalPlayerVTable;
-        g_GameEyeThrough = portalPlayer && static_cast<uint8_t *>(owner)[kPlayer_ViewThroughPortal];
-        g_GameEyeExit = g_GameEyeThrough ? *reinterpret_cast<uint8_t **>(static_cast<uint8_t *>(owner) + kPlayer_ViewExitPortal) : nullptr;
+        SeePlayer(owner, eyePosition);
         if (!VRViewActive())
             return oCalcViewModelView(thisptr, owner, eyePosition, eyeAngles);
 

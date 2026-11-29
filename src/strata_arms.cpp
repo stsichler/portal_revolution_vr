@@ -156,7 +156,7 @@ namespace StrataHooks
         return g_ArmsHooked && g_StrataGame->m_VR->m_Arms && VRViewActive();
     }
 
-    // The local player as hkCalcViewModelView has seen it.
+    // The local player as SeePlayer has seen it.
     bool IsPlayerWithArms(void *entity)
     {
         Game *game = g_StrataGame;
