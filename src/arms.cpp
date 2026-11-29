@@ -299,7 +299,10 @@ namespace
         const Vector direction = toWrist * (1.0f / distance);
         wrist = shoulder + direction * d; // out of reach: at the end of the arm
 
-        Vector bend = Across(outward * 0.6f - up - forward * 0.3f, direction);
+        // With the hand behind the shoulder, the more backward: otherwise, down there, what is left
+        // of down-and-back across the arm points forward (Stefan: the elbow flipped forward).
+        const float behind = (std::max)(0.0f, -DotProduct(direction, forward));
+        Vector bend = Across(outward * 0.6f - up - forward * (0.3f + 3.0f * behind), direction);
         bend = VectorLength(bend) > 1e-3f ? Unit(bend) : -up;
         const float along = (upper * upper - fore * fore + d * d) / (2 * d);
         const Vector elbow = shoulder + direction * along + bend * std::sqrt((std::max)(0.0f, upper * upper - along * along));
