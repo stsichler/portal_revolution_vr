@@ -319,8 +319,9 @@ namespace StrataHooks
         return weapon[g_Portalgun_CanFirePortal1] || weapon[g_Portalgun_CanFirePortal2] ? weapon : nullptr;
     }
 
-    // How far a shot from the gun (or player) gets along delta, with the same filter and mask as the shot.
-    ShotTrace TraceShot(void *gun, const Vector &start, const Vector &delta)
+    // How far a shot from the gun (or player) gets along delta, with the same filter and mask as the
+    // shot (or the given mask).
+    ShotTrace TraceShot(void *gun, const Vector &start, const Vector &delta, unsigned int mask)
     {
         static uint8_t *filter = []
         {
@@ -340,7 +341,7 @@ namespace StrataHooks
         ray.isSwept = true;
 
         alignas(16) uint8_t trace[kTrace_Size];
-        CallVirtual<void>(g_StrataGame->m_EngineTrace, kEngineTrace_TraceRay, &ray, kShotMask, filter, trace);
+        CallVirtual<void>(g_StrataGame->m_EngineTrace, kEngineTrace_TraceRay, &ray, mask ? mask : kShotMask, filter, trace);
         return { *reinterpret_cast<Vector *>(trace + kTrace_EndPosOffset), *reinterpret_cast<float *>(trace + kTrace_FractionOffset) };
     }
 

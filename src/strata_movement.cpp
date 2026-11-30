@@ -46,6 +46,13 @@ namespace StrataHooks
     // less while Chell ducks. 0 if it wasn't found.
     int g_Player_ViewHeight = 0;
     constexpr float kPlayer_EyeHeight = 64;
+    // m_MoveType, a byte: its network field "movetype" has no offset (a proxy sets it), so it comes
+    // from the prediction data map in client.dll (typedescription_t "m_MoveType", next to m_fFlags
+    // at 0x150 there too).
+    constexpr int kPlayer_MoveType = 0x3b0;
+    // Network field m_vecLadderNormal (from the ladder to the player); 0 if it wasn't found.
+    int g_Player_LadderNormal = 0;
+    constexpr uint8_t kMoveType_Ladder = 9;
     constexpr float kRoomscale_StartDistance = 6; // about 14 cm
     constexpr float kRoomscale_StopDistance = 2;
     constexpr float kRoomscale_SpeedPerDistance = 8; // per second
@@ -78,6 +85,99 @@ namespace StrataHooks
         Game *game = g_StrataGame;
         auto player = reinterpret_cast<const uint8_t *>(game->GetClientEntity(game->m_EngineClient->GetLocalPlayer()));
         return player && (*reinterpret_cast<const int *>(player + g_Player_Flags) & kPlayerFlag_OnGround);
+    }
+
+    // On a ladder the game climbs along the view angles of the command, i.e. the gun. There the
+    // command faces the ladder instead (FaceLadder): the stick toward the ladder climbs, sideways
+    // moves along it. Normal: from the ladder to the player.
+    bool OnLadder(Vector &normal)
+    {
+        if (!g_Player_LadderNormal)
+            return false;
+        Game *game = g_StrataGame;
+        auto player = reinterpret_cast<const uint8_t *>(game->GetClientEntity(game->m_EngineClient->GetLocalPlayer()));
+        bool onLadder = player && player[kPlayer_MoveType] == kMoveType_Ladder;
+        if (onLadder)
+        {
+            normal = *reinterpret_cast<const Vector *>(player + g_Player_LadderNormal);
+            onLadder = normal.x * normal.x + normal.y * normal.y >= 0.01f;
+        }
+        static bool wasOnLadder = false;
+        if (onLadder != wasOnLadder && VerboseLog())
+        {
+            std::cout << "[VR] ladder: " << (onLadder ? "on" : "off");
+            if (onLadder)
+                std::cout << ", normal " << normal.x << "," << normal.y << "," << normal.z;
+            std::cout << "\n";
+        }
+        wasOnLadder = onLadder;
+        return onLadder;
+    }
+
+    // A ladder within reach along the movement (relative to yaw), at half the eyes' height: rays from
+    // the middle and both sides of the player (32 wide).
+    constexpr float kLadder_Reach = 24;
+
+    bool LadderAhead(void *player, float yaw, float forward, float side)
+    {
+        if (!TraceFilterConstructor || !TraceFilterList || !g_StrataGame->m_EngineTrace)
+            return false;
+        const float a = DEG2RAD(yaw);
+        Vector direction(forward * cosf(a) + side * sinf(a), forward * sinf(a) - side * cosf(a), 0);
+        const float length = VectorLength(direction);
+        if (length < 0.01f)
+            return false;
+        direction = direction * (1.0f / length);
+        const Vector across(-direction.y, direction.x, 0);
+        const float eyeHeight = g_Player_ViewHeight ? *reinterpret_cast<const float *>(static_cast<uint8_t *>(player) + g_Player_ViewHeight) : kPlayer_EyeHeight;
+        const Vector start = g_EyePosition - Vector(0, 0, 0.5f * eyeHeight);
+        bool ahead = false;
+        for (const float offset : { 0.0f, -16.0f, 16.0f })
+            ahead = ahead || TraceShot(player, start + across * offset, direction * kLadder_Reach, kContents_Ladder).fraction < 1;
+        static bool wasAhead = false;
+        if (ahead != wasAhead && VerboseLog())
+            std::cout << "[VR] ladder " << (ahead ? "ahead" : "no longer ahead") << "\n";
+        wasAhead = ahead;
+        return ahead;
+    }
+
+    // The game climbs at full speed (200) for each movement button, along the view angles. So the
+    // command only has forward (back to climb down), and its angles set the direction and speed:
+    // with pitch p (down) and yaw t to the right of the ladder, forward moves up by
+    // full * (cos p cos t - sin p) and to the right by full * cos p sin t; back moves the opposite way.
+    constexpr float kLadder_MaxShare = 0.7f; // of the game's climb speed, at full stick
+    constexpr float kLadder_SideShare = 0.5f; // of that, sideways
+    constexpr float kLadder_DeadZone = 0.05f; // of full stick
+
+    void FaceLadder(const Vector &normal, QAngle &aim, float &forward, float &side)
+    {
+        const float ladderYaw = RAD2DEG(std::atan2(-normal.y, -normal.x));
+        float ladderForward = 0, ladderSide = 0;
+        TurnMove(forward, side, aim.y, ladderYaw, ladderForward, ladderSide);
+        // Shares of full stick: up and to the right.
+        float up = ladderForward / MAX_LINEAR_SPEED, right = ladderSide / MAX_LINEAR_SPEED;
+        const float length = std::sqrt(up * up + right * right);
+        aim.x = 0;
+        aim.y = ladderYaw;
+        forward = side = 0;
+        if (length < kLadder_DeadZone)
+            return;
+        const float scale = kLadder_MaxShare * std::min(length, 1.0f) / length;
+        up *= scale;
+        right *= scale * kLadder_SideShare;
+        const bool down = up < 0;
+        if (down)
+        {
+            up = -up;
+            right = -right;
+        }
+        // Solving the speeds above for p and t: 2 sin^2 p + 2 up sin p + up^2 + right^2 - 1 = 0.
+        // Always solvable: up^2 + 2 right^2 <= 2 at these speeds.
+        const float sinPitch = 0.5f * (-up + std::sqrt(std::max(0.0f, 2 - up * up - 2 * right * right)));
+        aim.x = RAD2DEG(std::asin(sinPitch));
+        // tan t = right / (up + sin p); Source turns left with growing yaw.
+        aim.y = ladderYaw - RAD2DEG(std::atan2(right, up + sinPitch));
+        forward = down ? -float(MAX_LINEAR_SPEED) : float(MAX_LINEAR_SPEED);
     }
 
     // Walks the player after the head, unless the player already walks with the stick or keyboard:
@@ -138,18 +238,42 @@ namespace StrataHooks
         if (vr->GetAnalogActionData(vr->m_ActionWalk, walk) && walk.bActive)
             TurnMove(walk.y * MAX_LINEAR_SPEED, walk.x * MAX_LINEAR_SPEED, vr->WalkYaw(), aim.y, forward, side);
         RoomscaleMove(aim.y, forward, side);
+        // Shooting and using keep the aim. Carrying doesn't: the object goes up the ladder in front
+        // of the player, as without VR.
+        Game *game = g_StrataGame;
+        auto player = reinterpret_cast<const uint8_t *>(game->GetClientEntity(game->m_EngineClient->GetLocalPlayer()));
+        const bool aiming = pressButton || (cmd->buttons & (IN_ATTACK | IN_ATTACK2 | IN_USE));
+        Vector ladderNormal;
+        if (OnLadder(ladderNormal))
+        {
+            // The player holds still for a command that keeps the aim.
+            if (aiming)
+                forward = side = 0;
+            else
+                FaceLadder(ladderNormal, aim, forward, side);
+        }
+        else if (!aiming && aim.x > 0 && player && LadderAhead(const_cast<uint8_t *>(player), aim.y, forward, side))
+        {
+            // The game gets on a ladder only if the movement along the view angles leads to it, pitch
+            // included: with the gun pointing down, it leads into the floor.
+            aim.x = 0;
+        }
         cmd->forwardmove = forward;
         cmd->sidemove = side;
         cmd->upmove = 0;
 
+        // On a ladder, each of these buttons means full speed: a small side share must not set one.
+        // A direction sets its button only within about 27 degrees.
         cmd->buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT);
-        if (cmd->forwardmove > 0)
+        const bool forwardButton = std::fabs(cmd->forwardmove) >= 0.5f * std::fabs(cmd->sidemove);
+        const bool sideButton = std::fabs(cmd->sidemove) >= 0.5f * std::fabs(cmd->forwardmove);
+        if (forwardButton && cmd->forwardmove > 0)
             cmd->buttons |= IN_FORWARD;
-        else if (cmd->forwardmove < 0)
+        else if (forwardButton && cmd->forwardmove < 0)
             cmd->buttons |= IN_BACK;
-        if (cmd->sidemove > 0)
+        if (sideButton && cmd->sidemove > 0)
             cmd->buttons |= IN_MOVERIGHT;
-        else if (cmd->sidemove < 0)
+        else if (sideButton && cmd->sidemove < 0)
             cmd->buttons |= IN_MOVELEFT;
         if (pressButton)
             cmd->buttons |= IN_USE;

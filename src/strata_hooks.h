@@ -108,6 +108,7 @@ namespace StrataHooks
     extern RoomscaleState g_Roomscale;
     extern int g_Player_Flags;
     extern int g_Player_ViewHeight;
+    extern int g_Player_LadderNormal;
     Vector RotatedByPortal(const float (*m)[4], const Vector &v);
     Vector MovedByPortal(const float (*m)[4], const Vector &v);
     QAngle TurnedByPortal(const float (*m)[4], const QAngle &angles);
@@ -164,7 +165,8 @@ namespace StrataHooks
         Vector end;
         float fraction;
     };
-    ShotTrace TraceShot(void *gun, const Vector &start, const Vector &delta);
+    ShotTrace TraceShot(void *gun, const Vector &start, const Vector &delta, unsigned int mask = 0);
+    constexpr unsigned int kContents_Ladder = 0x20000000;
     void RemoveLaser();
     bool GunCovers(const Vector &eye, const Vector &point);
     bool InstallViewModelHooks(bool &ok);
