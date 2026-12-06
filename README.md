@@ -8,6 +8,8 @@
 # Portal: Revolution VR Mod
 [<img src="https://www.paypalobjects.com/en_US/DK/i/btn/btn_donateCC_LG.gif" align="right" />](https://www.paypal.com/donate/?hosted_button_id=HLFSYXSE3SDVE)
 
+Also listed on [UnflatVR](https://unflatvr.com/game/pcvr/portal-revolution-vr-mod-stefan-sichler/) and [PCVR Central](https://pcvrcentral.com/mods/portal-2-portal-revolution-vr).
+
 ## Things that work
 * Stereo view, head tracking, roomscale
 * Portals, smoke and glass render correctly
