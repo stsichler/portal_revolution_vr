@@ -8,8 +8,6 @@
 # Portal: Revolution VR Mod
 [<img src="https://www.paypalobjects.com/en_US/DK/i/btn/btn_donateCC_LG.gif" align="right" />](https://www.paypal.com/donate/?hosted_button_id=HLFSYXSE3SDVE)
 
-Also listed on [UnflatVR](https://unflatvr.com/game/pcvr/portal-revolution-vr-mod-stefan-sichler/) and [PCVR Central](https://pcvrcentral.com/mods/portal-2-portal-revolution-vr).
-
 ## Things that work
 * Stereo view, head tracking, roomscale
 * Portals, smoke and glass render correctly
@@ -74,6 +72,9 @@ Change these on the VR tab of the game's settings or in `Portal Revolution/VR/co
 
 ## Problems
 Please [open an issue](https://github.com/stsichler/portal_revolution_vr/issues) right after the game ended and attach `prvr_debug.log` from the game folder. It starts over with each game start. It can contain your Windows user name, so check it first. For more details in it, add `-prvr_verbose` to the game's launch options. If the arms cause trouble, switch them off on the VR tab (`Arms=false`).
+
+## Listed on
+[UnflatVR](https://unflatvr.com/game/pcvr/portal-revolution-vr-mod-stefan-sichler/) · [PCVR Central](https://pcvrcentral.com/mods/portal-2-portal-revolution-vr)
 
 ## Build instructions
 1. Clone the repository
