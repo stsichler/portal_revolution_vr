@@ -26,6 +26,7 @@
 \* can be switched off or adjusted on the VR tab
 
 ## Known issues
+* Low frame rate: lower the anti-aliasing (MSAA) in the game's video settings. The game often picks 8× by itself, which in VR can halve the frame rate where portals are in view.
 * After a snap turn, a held object such as a cube catches up a moment later.
 * After quitting, a black square can stay in the headset for about 10 seconds. It is Steam's Desktop Game Theatre, not the mod.
 
