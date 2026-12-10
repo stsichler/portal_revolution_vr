@@ -99,8 +99,15 @@ public:
 	float m_Ipd;
 	float m_EyeZ;
 
-	SharedTextureHolder m_LeftEye;
+	SharedTextureHolder m_LeftEye; // the eyes the game renders this frame
 	SharedTextureHolder m_RightEye;
+	// Under Wine: the eyes of the frame before, submitted at the end of this one (SubmitEyesUnderWine)
+	SharedTextureHolder m_PendingLeftEye;
+	SharedTextureHolder m_PendingRightEye;
+	struct ID3D11Query *m_EyesFinished = nullptr; // m_LeftEye/m_RightEye are finished on the GPU
+	struct ID3D11Query *m_PendingEyesFinished = nullptr;
+	vr::HmdMatrix34_t m_PendingEyesPose = {}; // the headset pose they were rendered for
+	bool m_PendingEyes = false;
 	SharedTextureHolder m_BackBufferCopy; // copy of the game's back buffer (menu overlay)
 	SharedTextureHolder m_BlankTexture;
 	SharedTextureHolder m_StartupCopy; // the window's part of the back buffer during the startup video
@@ -245,6 +252,8 @@ public:
 	void InstallApplicationManifest(const char *fileName);
 	void Update();
 	void CreateVRTextures();
+	static bool RunningUnderWine();
+	bool SubmitEyesUnderWine();
 	void SubmitVRTextures();
 	void RepositionOverlays();
 	vr::HmdMatrix34_t MenuTransform(vr::ETrackingUniverseOrigin trackingOrigin, bool *poseValid = nullptr);

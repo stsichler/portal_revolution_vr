@@ -568,7 +568,11 @@ void VR::CreateVRTextures()
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 
-    for (SharedTextureHolder *eye : { &m_LeftEye, &m_RightEye })
+    // Under Wine a second set, see SubmitEyesUnderWine.
+    std::vector<SharedTextureHolder *> eyes = { &m_LeftEye, &m_RightEye };
+    if (RunningUnderWine())
+        eyes.insert(eyes.end(), { &m_PendingLeftEye, &m_PendingRightEye });
+    for (SharedTextureHolder *eye : eyes)
     {
         ID3D11Texture2D *texture = nullptr;
         if (FAILED(D3D11Hooks::g_Device->CreateTexture2D(&desc, nullptr, &texture)))
@@ -578,8 +582,76 @@ void VR::CreateVRTextures()
         eye->m_Height = desc.Height;
         eye->m_VRTexture.handle = texture;
     }
+    if (RunningUnderWine())
+    {
+        D3D11_QUERY_DESC query = { D3D11_QUERY_EVENT, 0 };
+        D3D11Hooks::g_Device->CreateQuery(&query, &m_EyesFinished);
+        D3D11Hooks::g_Device->CreateQuery(&query, &m_PendingEyesFinished);
+    }
 
-    std::cout << "[VR] eye textures " << m_RenderWidth << "x" << m_RenderHeight << ": " << m_LeftEye.m_Texture << "/" << m_RightEye.m_Texture << "\n";
+    std::cout << "[VR] eye textures " << m_RenderWidth << "x" << m_RenderHeight << ": " << m_LeftEye.m_Texture << "/" << m_RightEye.m_Texture;
+    if (RunningUnderWine())
+        std::cout << ", under Wine also " << m_PendingLeftEye.m_Texture << "/" << m_PendingRightEye.m_Texture;
+    std::cout << "\n";
+}
+
+bool VR::RunningUnderWine()
+{
+    static const bool wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
+    return wine;
+}
+
+// Under Wine (Proton on Linux) SteamVR takes the eyes as they are when Submit is called, not when
+// the GPU has finished them (Proton's vrclient only flushes): they showed old frames, mostly the
+// right eye, which is rendered last (Portal Reloaded VR measured 896 of 3454 eyes old). Waiting
+// for the GPU before Submit makes CPU and GPU work in turns (headless, two portals in view: 7.9
+// -> 11.5 ms per frame). So a frame's eyes are submitted at the end of the next one, when the
+// GPU has long finished them, with the pose they were rendered for; SteamVR turns them to the
+// newer one. One frame more latency, as RenderAhead in Portal Reloaded VR. Meanwhile the game
+// renders into a second set of textures. Windows orders its copy after the game's work.
+// False: not under Wine or no second set, submit as usual.
+bool VR::SubmitEyesUnderWine()
+{
+    if (!RunningUnderWine() || !m_PendingLeftEye.m_Texture || !m_PendingRightEye.m_Texture || !m_EyesFinished || !m_PendingEyesFinished)
+        return false;
+    static bool logged = false;
+    if (!logged)
+    {
+        std::cout << "[VR] Wine: the eyes go to SteamVR a frame later, once the GPU has finished them\n";
+        logged = true;
+    }
+
+    auto *context = D3D11Hooks::g_Context;
+    context->End(m_EyesFinished);
+    context->Flush();
+    // Swapped: the game renders into the set submitted last (SteamVR's copy of it is queued
+    // before that), this frame's eyes wait. The first frame after the menus has none before
+    // it: it goes itself, now and once more at the end of the next frame.
+    auto swapSets = [this]
+    {
+        std::swap(m_LeftEye, m_PendingLeftEye);
+        std::swap(m_RightEye, m_PendingRightEye);
+        std::swap(m_EyesFinished, m_PendingEyesFinished);
+        m_PendingEyesPose = m_Poses[vr::k_unTrackedDeviceIndex_Hmd].mDeviceToAbsoluteTracking;
+    };
+    const bool first = !m_PendingEyes;
+    if (first)
+        swapSets();
+    m_PendingEyes = true;
+    BOOL done = FALSE;
+    while (context->GetData(m_PendingEyesFinished, &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE)
+        SwitchToThread();
+
+    vr::VRTextureWithPose_t left = {}, right = {};
+    static_cast<vr::Texture_t &>(left) = m_PendingLeftEye.m_VRTexture;
+    static_cast<vr::Texture_t &>(right) = m_PendingRightEye.m_VRTexture;
+    left.mDeviceToAbsoluteTracking = right.mDeviceToAbsoluteTracking = m_PendingEyesPose;
+    vr::VRCompositor()->Submit(vr::Eye_Left, &left, &m_TextureBounds[0], vr::Submit_TextureWithPose);
+    vr::VRCompositor()->Submit(vr::Eye_Right, &right, &m_TextureBounds[1], vr::Submit_TextureWithPose);
+
+    if (!first)
+        swapSets();
+    return true;
 }
 
 void VR::SubmitVRTextures()
@@ -615,6 +687,7 @@ void VR::SubmitVRTextures()
         HideVignette();
         HideHud();
 
+        m_PendingEyes = false; // under Wine: dropped, the menus are shown now
         vr::EVRCompositorError submitError = vr::VRCompositor()->Submit(vr::Eye_Left, &m_BlankTexture.m_VRTexture, NULL, vr::Submit_Default);
         vr::VRCompositor()->Submit(vr::Eye_Right, &m_BlankTexture.m_VRTexture, NULL, vr::Submit_Default);
 
@@ -636,8 +709,11 @@ void VR::SubmitVRTextures()
     }
     vr::VROverlay()->HideOverlay(m_MainMenuHandle);
 
-    vr::VRCompositor()->Submit(vr::Eye_Left, &m_LeftEye.m_VRTexture, &(m_TextureBounds)[0], vr::Submit_Default);
-    vr::VRCompositor()->Submit(vr::Eye_Right, &m_RightEye.m_VRTexture, &(m_TextureBounds)[1], vr::Submit_Default);
+    if (!SubmitEyesUnderWine())
+    {
+        vr::VRCompositor()->Submit(vr::Eye_Left, &m_LeftEye.m_VRTexture, &(m_TextureBounds)[0], vr::Submit_Default);
+        vr::VRCompositor()->Submit(vr::Eye_Right, &m_RightEye.m_VRTexture, &(m_TextureBounds)[1], vr::Submit_Default);
+    }
     ShowHud();
 
     m_RenderedNewFrame = false;
