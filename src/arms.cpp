@@ -313,8 +313,19 @@ namespace
         const float along = (upper * upper - fore * fore + d * d) / (2 * d);
         const Vector elbow = shoulder + direction * along + bend * std::sqrt((std::max)(0.0f, upper * upper - along * along));
 
+        // The upper arm turned around its length so that the elbow bends around the same axis of it
+        // as in the animation: the shortest turn would keep the animation's twist, which on the
+        // left (mirrored across the aim) changes as the gun turns.
         const Vector upperDirection = Unit(elbow - shoulder);
-        const Mat3 upperTurn = RotationBetween(Unit(e0 - s0), upperDirection);
+        const Vector hinge0 = CrossProduct(Unit(e0 - s0), Unit(w0 - e0));
+        Mat3 upperTurn = RotationBetween(Unit(e0 - s0), upperDirection);
+        if (VectorLength(hinge0) > 0.1f)
+        {
+            Vector before[3] = { e0 - s0, hinge0, Vector() }, after[3] = { upperDirection, CrossProduct(bend, direction), Vector() };
+            Orthonormalize(before);
+            Orthonormalize(after);
+            upperTurn = Mat3{ after[0], after[1], after[2] } * Transposed(Mat3{ before[0], before[1], before[2] });
+        }
         pose.upper = ScaleAlong(upperDirection, upper / upper0, thickness) * upperTurn;
         const Vector foreDirection = Unit(wrist - elbow);
         const Mat3 foreTurn = RotationBetween(Unit(upperTurn * (w0 - e0)), foreDirection) * upperTurn;
