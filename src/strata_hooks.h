@@ -190,6 +190,7 @@ namespace StrataHooks
     extern std::vector<matrix3x4_t> g_EyeBones;
     extern std::chrono::steady_clock::time_point g_EyeBonesTime;
     void HandFrames(Arms::Frame &gunHand, Arms::Frame &otherHand);
+    bool ArmsActive();
     void UpdateArmsHooks();
     void InstallArmsHooks(void **player);
 

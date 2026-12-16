@@ -419,6 +419,17 @@ namespace StrataHooks
         eyeView.zNear = 6;
         eyeView.zNearViewmodel = 2;
         eyeView.angles = hmdAngle;
+        // With the arms: the near plane closer, as the upper arms come up beside the eyes (Stefan:
+        // with 6 their top was cut off); the gun shares the world's depth, with its near and far
+        // plane and the whole depth range, so the other arm can be in front of it.
+        bool sharedDepth = false;
+        if (ArmsActive())
+        {
+            eyeView.zNear = eyeView.zNearViewmodel;
+            sharedDepth = D3D11Hooks::FullDepthRange(true);
+            if (sharedDepth)
+                eyeView.zFarViewmodel = eyeView.zFar;
+        }
 
         // The HUD is laid out for the window; drawn into the eyes it would sit in a corner. The
         // right eye draws it into a texture of its own (hkVGuiPaint), the HUD overlay shows it.
@@ -485,6 +496,8 @@ namespace StrataHooks
         D3D11Hooks::TraceNote("right eye");
         renderEye(vr->m_RightEye, vr->GetViewOriginRight(position), hudWhatToDraw);
         D3D11Hooks::TraceNote("eyes done");
+        if (sharedDepth)
+            D3D11Hooks::FullDepthRange(false);
         g_Gun.viewModel = nullptr; // placed again in the next frame, if there still is one
 
         static bool logged = false;

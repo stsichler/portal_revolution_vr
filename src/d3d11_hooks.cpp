@@ -1,5 +1,6 @@
 #include "d3d11_hooks.h"
 #include "MinHook.h"
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <vector>
@@ -90,7 +91,6 @@ namespace
     constexpr int kContext_DrawIndexedInstanced = 20;
     constexpr int kContext_DrawInstanced = 21;
     constexpr int kContext_OMSetDepthStencilState = 36;
-    constexpr int kContext_RSSetViewports = 44;
     constexpr int kContext_RSSetScissorRects = 45;
     constexpr int kContext_CopySubresourceRegion = 46;
     constexpr int kContext_CopyResource = 47;
@@ -104,7 +104,6 @@ namespace
     typedef void(STDMETHODCALLTYPE *tDrawIndexedInstanced)(ID3D11DeviceContext *, UINT, UINT, UINT, INT, UINT);
     typedef void(STDMETHODCALLTYPE *tDrawInstanced)(ID3D11DeviceContext *, UINT, UINT, UINT, UINT);
     typedef void(STDMETHODCALLTYPE *tOMSetDepthStencilState)(ID3D11DeviceContext *, ID3D11DepthStencilState *, UINT);
-    typedef void(STDMETHODCALLTYPE *tRSSetViewports)(ID3D11DeviceContext *, UINT, const D3D11_VIEWPORT *);
     typedef void(STDMETHODCALLTYPE *tRSSetScissorRects)(ID3D11DeviceContext *, UINT, const D3D11_RECT *);
     typedef void(STDMETHODCALLTYPE *tCopySubresourceRegion)(ID3D11DeviceContext *, ID3D11Resource *, UINT, UINT, UINT, UINT, ID3D11Resource *, UINT, const D3D11_BOX *);
     typedef void(STDMETHODCALLTYPE *tCopyResource)(ID3D11DeviceContext *, ID3D11Resource *, ID3D11Resource *);
@@ -118,7 +117,6 @@ namespace
     tDrawIndexedInstanced oDrawIndexedInstanced = nullptr;
     tDrawInstanced oDrawInstanced = nullptr;
     tOMSetDepthStencilState oOMSetDepthStencilState = nullptr;
-    tRSSetViewports oRSSetViewports = nullptr;
     tRSSetScissorRects oRSSetScissorRects = nullptr;
     tCopySubresourceRegion oCopySubresourceRegion = nullptr;
     tCopyResource oCopyResource = nullptr;
@@ -344,18 +342,6 @@ namespace
         oOMSetDepthStencilState(context, state, stencilRef);
     }
 
-    void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext *context, UINT count, const D3D11_VIEWPORT *viewports)
-    {
-        if (TraceActive(context) && viewports && count > 0 && memcmp(&viewports[0], &g_TraceViewport, sizeof(D3D11_VIEWPORT)))
-        {
-            g_TraceViewport = viewports[0];
-            TraceFlushDraws();
-            g_TraceFile << "  viewport " << g_TraceViewport.TopLeftX << "," << g_TraceViewport.TopLeftY << " "
-                        << g_TraceViewport.Width << "x" << g_TraceViewport.Height << "\n";
-        }
-        oRSSetViewports(context, count, viewports);
-    }
-
     void STDMETHODCALLTYPE hkRSSetScissorRects(ID3D11DeviceContext *context, UINT count, const D3D11_RECT *rects)
     {
         if (TraceActive(context) && count && rects && memcmp(rects, &g_TraceScissor, sizeof(D3D11_RECT)))
@@ -423,6 +409,36 @@ namespace
     void TraceStart() {}
     void TraceEnd(IDXGISwapChain *) {}
 #endif
+
+    // See FullDepthRange.
+    constexpr int kContext_RSSetViewports = 44;
+    typedef void(STDMETHODCALLTYPE *tRSSetViewports)(ID3D11DeviceContext *, UINT, const D3D11_VIEWPORT *);
+    tRSSetViewports oRSSetViewports = nullptr;
+    bool g_FullDepthRange = false;
+
+    void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext *context, UINT count, const D3D11_VIEWPORT *viewports)
+    {
+#ifdef PRVR_DIAGNOSTICS
+        if (TraceActive(context) && viewports && count > 0 && memcmp(&viewports[0], &g_TraceViewport, sizeof(D3D11_VIEWPORT)))
+        {
+            g_TraceViewport = viewports[0];
+            TraceFlushDraws();
+            g_TraceFile << "  viewport " << g_TraceViewport.TopLeftX << "," << g_TraceViewport.TopLeftY << " "
+                        << g_TraceViewport.Width << "x" << g_TraceViewport.Height << " depth " << g_TraceViewport.MinDepth << ".."
+                        << g_TraceViewport.MaxDepth << "\n";
+        }
+#endif
+        // Only the viewmodel's 0..0.1: the game also draws a few things with 0..0.01 (unknown what;
+        // with all of the range they look the same, headless test 2026-12-16), they stay.
+        if (g_FullDepthRange && context == g_Context && count == 1 && viewports && viewports[0].MinDepth == 0 &&
+            std::fabs(viewports[0].MaxDepth - 0.1f) < 1e-4f)
+        {
+            D3D11_VIEWPORT full = viewports[0];
+            full.MaxDepth = 1;
+            return oRSSetViewports(context, 1, &full);
+        }
+        oRSSetViewports(context, count, viewports);
+    }
 
     // See RedirectRenderTarget.
     constexpr int kContext_OMSetRenderTargets = 33;
@@ -658,8 +674,8 @@ void D3D11Hooks::OnDeviceCreated(ID3D11Device *device, ID3D11DeviceContext *cont
 
     std::cout << "[D3D11] device created, feature level 0x" << std::hex << device->GetFeatureLevel() << std::dec << "\n";
 
-#ifdef PRVR_DIAGNOSTICS
     Hook(g_Context, kContext_RSSetViewports, (void *)&hkRSSetViewports, oRSSetViewports, "RSSetViewports");
+#ifdef PRVR_DIAGNOSTICS
     Hook(g_Context, kContext_PSSetShaderResources, (void *)&hkPSSetShaderResources, oPSSetShaderResources, "PSSetShaderResources");
     Hook(g_Context, kContext_DrawIndexed, (void *)&hkDrawIndexed, oDrawIndexed, "DrawIndexed");
     Hook(g_Context, kContext_Draw, (void *)&hkDraw, oDraw, "Draw");
@@ -705,6 +721,12 @@ D3D11Hooks::RedirectCounts D3D11Hooks::EndRedirect()
     oOMSetBlendState(g_Context, g_GameBlend, g_GameBlendFactor, g_GameSampleMask);
     SaveGameBlend(nullptr, nullptr, 0xffffffff);
     return g_RedirectCounts;
+}
+
+bool D3D11Hooks::FullDepthRange(bool on)
+{
+    g_FullDepthRange = on && oRSSetViewports;
+    return g_FullDepthRange;
 }
 
 void D3D11Hooks::TraceNote(const char *note)
