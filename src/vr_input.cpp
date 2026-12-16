@@ -7,6 +7,7 @@
 #include "strata_hooks.h"
 #include "log.h"
 #include "d3d11_hooks.h"
+#include "frame_pacing.h"
 #include <iostream>
 #include <unordered_map>
 #include <unordered_set>
@@ -348,7 +349,18 @@ void VR::GetPoses()
 
 void VR::UpdatePosesAndActions()
 {
+    // Under Wine in the game (eyes submitted a frame later): a steady rate, see frame_pacing.h.
+    const bool pacing = RunningUnderWine() && m_PendingEyes;
+    static float displayHz = 0;
+    static int framesToQuery = 0;
+    if (pacing && --framesToQuery <= 0)
+    {
+        displayHz = m_System->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd, vr::Prop_DisplayFrequency_Float);
+        framesToQuery = 180; // Steam Link can change it while the game runs
+    }
+    FramePacing::BeforeWaitGetPoses(pacing, displayHz);
     vr::VRCompositor()->WaitGetPoses(m_Poses, vr::k_unMaxTrackedDeviceCount, NULL, 0);
+    FramePacing::AfterWaitGetPoses();
     UpdateActiveActionSet();
     m_Input->UpdateActionState(m_ActiveActionSet, sizeof(vr::VRActiveActionSet_t), (uint32_t)std::size(m_ActiveActionSet));
 }

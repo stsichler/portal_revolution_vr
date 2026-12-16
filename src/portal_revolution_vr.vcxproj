@@ -167,6 +167,7 @@
     <ClInclude Include="arms.h" />
     <ClInclude Include="convars.h" />
     <ClInclude Include="d3d11_hooks.h" />
+    <ClInclude Include="frame_pacing.h" />
     <ClInclude Include="game.h" />
     <ClInclude Include="log.h" />
     <ClInclude Include="module_placement.h" />
@@ -184,6 +185,7 @@
     <ClCompile Include="d3d11_hooks.cpp" />
     <ClCompile Include="d3d11_proxy.cpp" />
     <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="frame_pacing.cpp" />
     <ClCompile Include="game.cpp" />
     <ClCompile Include="module_placement.cpp" />
     <ClCompile Include="settings_menu.cpp" />
