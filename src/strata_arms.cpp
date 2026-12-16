@@ -352,6 +352,8 @@ namespace StrataHooks
         input.head = vr->m_6DOF ? eyes + vr->m_HmdPosRelative : eyes;
         input.eyes = vr->GetViewOrigin(eyes);
         input.headYaw = Heading(vr->m_HmdForward, vr->m_HmdUp);
+        input.headForward = vr->m_HmdForward;
+        input.headUp = vr->m_HmdUp;
         input.unitsPerMeter = vr->m_VRScale;
         input.bodyHeight = vr->m_BodyHeight;
 
@@ -378,7 +380,9 @@ namespace StrataHooks
             };
             input.head = MovedByPortal(m, input.head);
             input.eyes = MovedByPortal(m, input.eyes);
-            input.headYaw = Heading(RotatedByPortal(m, vr->m_HmdForward), RotatedByPortal(m, vr->m_HmdUp));
+            input.headForward = RotatedByPortal(m, vr->m_HmdForward);
+            input.headUp = RotatedByPortal(m, vr->m_HmdUp);
+            input.headYaw = Heading(input.headForward, input.headUp);
             turn(input.aim, false);
             turn(input.gunHand, true);
             turn(input.otherHand, true);

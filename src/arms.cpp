@@ -16,9 +16,15 @@ namespace
     constexpr int kBone_Size = 0xD8;
     constexpr int kBone_Parent = 4;
 
-    // Body measures, from the head (HMD) in meters; estimated for an adult.
-    constexpr float kShoulderBelowHead = 0.20f;
-    constexpr float kShoulderBehindHead = 0.02f;
+    // Body measures in meters, estimated for an adult. The head turns around a joint behind and
+    // below the eyes (HMD), on a neck that bends half as far as the head tilts: looking down, the
+    // head moves forward and down from the shoulders. Upright, the shoulders are 0.20 m below the
+    // HMD and 0.02 m behind it.
+    constexpr float kHeadJointBehindEyes = 0.08f;
+    constexpr float kHeadJointBelowEyes = 0.03f;
+    constexpr float kNeckLength = 0.12f; // from the head joint down to the base of the neck
+    constexpr float kShoulderBelowNeck = 0.05f;
+    constexpr float kShoulderBeforeNeck = 0.06f;
     constexpr float kShoulderHalfWidth = 0.17f;
     constexpr float kMaxStretch = 1.6f; // of the arm, to reach the hand
 
@@ -385,6 +391,14 @@ bool Arms::Apply(const void *studioHdr, matrix3x4_t *bones, const Input &input)
     const auto mirror = [](const Vector &v) { return Vector(v.x, -v.y, v.z); };
     const Mat3 gripLeft = { -mirror(grip.c[0]), -mirror(grip.c[1]), -mirror(grip.c[2]) };
 
+    // The base of the neck, from the head's pose: the neck points halfway between straight up and
+    // the head's up.
+    const float bodyMeter = meter * body;
+    const Vector headJoint = input.head - input.headForward * (kHeadJointBehindEyes * bodyMeter) - input.headUp * (kHeadJointBelowEyes * bodyMeter);
+    const Vector halfway = up + input.headUp;
+    const Vector neckUp = VectorLength(halfway) > 0.1f ? Unit(halfway) : up;
+    const Vector neck = headJoint - neckUp * (kNeckLength * bodyMeter);
+
     ArmPose poses[2];
     for (int s = 0; s < 2; ++s)
     {
@@ -394,8 +408,7 @@ bool Arms::Apply(const void *studioHdr, matrix3x4_t *bones, const Input &input)
         // The grip stays at the controller: the wrist moves away from it as the hand grows.
         const Vector wrist = hand.origin + handAxes * ((s == 0 ? kGripPosition : mirror(kGripPosition)) * body);
         const Vector outward = s == 0 ? -left : left;
-        const float bodyMeter = meter * body;
-        const Vector shoulder = input.head - up * (kShoulderBelowHead * bodyMeter) - forward * (kShoulderBehindHead * bodyMeter) + outward * (kShoulderHalfWidth * bodyMeter);
+        const Vector shoulder = neck - up * (kShoulderBelowNeck * bodyMeter) + forward * (kShoulderBeforeNeck * bodyMeter) + outward * (kShoulderHalfWidth * bodyMeter);
         poses[s] = SolveArm(bones, s, shoulder, wristAxes, wrist, forward, outward, up, body);
         if (!poses[s].valid)
             return false;

@@ -17,6 +17,7 @@ namespace Arms
         Vector head; // the HMD's position
         Vector eyes; // between the eyes: hidden bones shrink to this point
         float headYaw; // degrees
+        Vector headForward, headUp; // the HMD's axes: the neck bends with them
         float unitsPerMeter;
         float bodyHeight; // the player's, cm: arms, hands and shoulders grow with it
         Frame aim; // the command's aim: the left arm mirrors the right one across it (origin unused)
