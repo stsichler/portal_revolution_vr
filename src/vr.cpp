@@ -601,14 +601,13 @@ bool VR::RunningUnderWine()
     return wine;
 }
 
-// Under Wine (Proton on Linux) SteamVR takes the eyes as they are when Submit is called, not when
-// the GPU has finished them (Proton's vrclient only flushes): they showed old frames, mostly the
-// right eye, which is rendered last (Portal Reloaded VR measured 896 of 3454 eyes old). Waiting
-// for the GPU before Submit makes CPU and GPU work in turns (headless, two portals in view: 7.9
-// -> 11.5 ms per frame). So a frame's eyes are submitted at the end of the next one, when the
-// GPU has long finished them, with the pose they were rendered for; SteamVR turns them to the
-// newer one. One frame more latency, as RenderAhead in Portal Reloaded VR. Meanwhile the game
-// renders into a second set of textures. Windows orders its copy after the game's work.
+// Under Wine (Proton on Linux) SteamVR's Submit waits until the GPU has finished the eyes
+// (measured in the headset: 15-18 ms, the game then keeps 30 fps at most). So a frame's eyes are
+// submitted at the end of the next one, when the GPU has long finished them (Submit 0.4 ms), with
+// the pose they were rendered for; SteamVR turns them to the newer one. One frame more latency, as
+// RenderAhead in Portal Reloaded VR. Meanwhile the game renders into a second set of textures;
+// SteamVR copies the eyes in Submit. (First thought to show unfinished eyes; the right eye's
+// errors under Linux came from an uneven frame rate, see frame_pacing.h.)
 // False: not under Wine or no second set, submit as usual.
 bool VR::SubmitEyesUnderWine()
 {
