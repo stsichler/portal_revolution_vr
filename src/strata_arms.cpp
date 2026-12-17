@@ -93,26 +93,35 @@ namespace StrataHooks
     constexpr int kWeaponClone_Weapon = 0x3180;
     tDrawModel oCloneDrawModel = nullptr;
 
-    // C_PortalGhostRenderable (renderable at +8, [9]) DrawModel: the copy of an entity on the
-    // other side of a portal it is in. Its SetupBones ([12], rva 0xf1340) takes the entity's bones
-    // through the entity's SetupBones and moves them through the portal; the entity's handle is at
-    // +0x3178 of the renderable ("mov edx, [rcx+3178h]" there).
-    // [9] rva 0xf0120: 40 53 55 56 48 83 EC 30 48 8B F1 49 8B D8 48 83
-    constexpr int kGhost_Source = 0x3178; // of the renderable
-    tDrawModel oGhostDrawModel = nullptr;
-
-    // The check the copy's DrawModel calls first (+0x14), whether to draw (entity). For the local
-    // player's copy, at portal depth 1 not through its own portal: when the view portal
-    // (g_pPortalRender +0x1038) is the copy's portal (+0x31E0 of the entity) +0x3180.
-    // rva 0xf18d0: 48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56
-    constexpr int kGhostDraw_CheckCallOffset = 0x14;
-    constexpr uint8_t kGhostCheck_Start[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89, 0x7C, 0x24, 0x20, 0x41, 0x56 };
-    constexpr int kGhost_Portal = 0x31E0;
-    constexpr int kPortal_ViewId = 0x3180;
-    constexpr int kPortalRender_ViewPortal = 0x1038;
-    using tGhostCheck = bool (*)(void *ghost);
-    tGhostCheck oGhostCheck = nullptr;
-    bool g_ForceGhost = false;
+    // CViewRender::DrawViewModels(view, drawViewmodel) draws the gun after the world: with
+    // DepthRange(0, 0.1), or, where the local player is in or near a portal (player +0x3af4, or a
+    // handle at +0x38e8), after clearing the depth buffer, so it doesn't vanish in the portal's wall.
+    // It draws its lists with DrawViewModelList(viewRender, list, flags): opaque (flags 0), then
+    // translucent (0x80000000); each renderable's DrawModel gets (two pass ? 9 : 1) | flags. The
+    // arms are drawn there, before the gun: with it in front of the world, in front of each other
+    // as they are (Stefan, 2026-12-17).
+    // rva 0x37beb0: 48 89 54 24 10 48 89 4C 24 08 55 53 56 41 55 41 56 41 57
+    // rva 0x37bc40: 48 89 6C 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 20 4C 63 B2 18 02 00 00
+    constexpr uint32_t kDrawViewModels_Rva = 0x37beb0;
+    constexpr uint8_t kDrawViewModels_Start[] = { 0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x53, 0x56, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
+    constexpr uint32_t kDrawViewModelList_Rva = 0x37bc40;
+    constexpr uint8_t kDrawViewModelList_Start[] = { 0x48, 0x89, 0x6C, 0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x63, 0xB2, 0x18, 0x02, 0x00, 0x00 };
+    constexpr int kStudio_TwoPass = 0x9, kStudio_Translucent = 0x80000000;
+    using tDrawViewModels = void (*)(void *viewRender, const void *view, bool drawViewmodel);
+    using tDrawViewModelList = void (*)(void *viewRender, void *list, int flags);
+    tDrawViewModels oDrawViewModels = nullptr;
+    tDrawViewModelList oDrawViewModelList = nullptr;
+    bool g_ArmsWithGun = false; // the arms are drawn with the gun, not with the player
+    bool g_ArmsInViewModels = false; // DrawViewModels draws the arms
+    int g_ArmsPasses = 0; // 1 opaque, 2 translucent: drawn there already
+    float g_ToEyeSide[3][4]; // the bones to the eye's side of a portal, while g_MovingArms
+    bool g_MovingArms = false;
+    // The model's colour and alpha are the render view's (VEngineRenderView014: [4] SetBlend, [6]
+    // SetColorModulation), set by whoever draws: the world from the renderable's [11]
+    // GetColorModulation (rva 0x1f744b), the gun by itself. Else the arms take the last one's.
+    constexpr int kRenderView_SetBlend = 4, kRenderView_SetColorModulation = 6;
+    constexpr int kRenderable_GetColorModulation = 11;
+    void *g_RenderView = nullptr;
 
     // The hooks of the arms: off with the config's Arms (UpdateArmsHooks), so the game's code runs
     // as without them.
@@ -177,16 +186,46 @@ namespace StrataHooks
         return g_PortalRender && *g_PortalRender && PortalDepth_ ? PortalDepth_(*g_PortalRender) : 0;
     }
 
-    // The portal the current portal view looks through, as the game compares it.
-    const uint8_t *ViewPortal()
+    // The arms' bones are on the player's side of a portal. The eye being drawn may look from the
+    // other side (the game's [387] sets it, RenderView per eye): then they go there.
+    bool ToEyeSide(float m[3][4])
     {
-        return g_PortalRender && *g_PortalRender ? *reinterpret_cast<uint8_t **>(static_cast<uint8_t *>(*g_PortalRender) + kPortalRender_ViewPortal) : nullptr;
+        auto player = static_cast<const uint8_t *>(g_ViewModelOwner);
+        if (!player || !player[kPlayer_ViewThroughPortal])
+            return false;
+        const uint8_t *exit = *reinterpret_cast<const uint8_t *const *>(player + kPlayer_ViewExitPortal);
+        if (!exit || *reinterpret_cast<void **const *>(exit) != g_PropPortalVTable)
+            return false;
+        // The exit's matrix goes to the player's side; its inverse (a turn and a move) back.
+        auto toPlayer = reinterpret_cast<const float (*)[4]>(exit + kPortal_MatrixToLinked);
+        for (int row = 0; row < 3; ++row)
+        {
+            for (int column = 0; column < 3; ++column)
+                m[row][column] = toPlayer[column][row];
+            m[row][3] = -(m[row][0] * toPlayer[0][3] + m[row][1] * toPlayer[1][3] + m[row][2] * toPlayer[2][3]);
+        }
+        return true;
+    }
+
+    void MoveBones(matrix3x4_t *bones, size_t count, const float m[3][4])
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            float moved[3][4];
+            for (int row = 0; row < 3; ++row)
+                for (int column = 0; column < 4; ++column)
+                    moved[row][column] = m[row][0] * bones[i][0][column] + m[row][1] * bones[i][1][column] + m[row][2] * bones[i][2][column]
+                        + (column == 3 ? m[row][3] : 0);
+            for (int row = 0; row < 3; ++row)
+                memcpy(bones[i][row], moved[row], sizeof(moved[row]));
+        }
     }
 
     // The player is seen from its own eyes: where the game skips it (cl_skip_player_render_in_main_view)
     // it is drawn with the arms. That is the view at portal depth 0 with the eye on the player's
     // side, and, with the eye through a portal, the view back through it (depth 1). Elsewhere (in
-    // portals, seen from outside) Chell is as the game has her.
+    // portals, seen from outside) Chell is as the game has her. With the gun's drawing hooked, the
+    // arms come with the gun in the main view instead (hkDrawViewModels).
     bool DrawsArms(void *player)
     {
         return g_ArmsUsable && IsPlayerWithArms(player) && oSkipPlayer(player);
@@ -236,6 +275,8 @@ namespace StrataHooks
         {
             g_GameBones.assign(cache, cache + g_EyeBones.size());
             memcpy(cache, g_EyeBones.data(), g_EyeBones.size() * sizeof(matrix3x4_t));
+            if (g_MovingArms)
+                MoveBones(cache, g_EyeBones.size(), g_ToEyeSide);
             g_CacheHoldsEyes = true;
         }
         g_DrawingEyes = true;
@@ -256,51 +297,51 @@ namespace StrataHooks
         LogArmsDraw(flags);
         if (flags & kStudio_ShadowFlags)
             return DrawShadow(oPlayerDrawModel, renderable, flags, instance);
+        if (g_ArmsWithGun && CurrentViewId_ && CurrentViewId_() == 0)
+            return 0; // with the gun
         return DrawWithArms(player, oPlayerDrawModel, renderable, flags, instance);
     }
 
-    // The player's copy in a portal it is in (the player itself is cut off at it) likewise: with
-    // the arms where the game hides it as seen from the player's eyes (0xf18d0): at depth 0 with
-    // the eye through the portal, at depth 1 through the copy's portal with the eye on the
-    // player's side. Elsewhere as the game has it.
-    int hkGhostDrawModel(void *renderable, int flags, const void *instance)
+    // The arms for a pass of the gun's drawing (opaque or translucent), each once.
+    void DrawArmsWithGun(int flags)
     {
-        const uint32_t handle = *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(renderable) + kGhost_Source);
-        auto player = static_cast<uint8_t *>(g_ViewModelOwner);
-        if (handle == 0xFFFFFFFF || !player || g_StrataGame->GetClientEntity(handle & 0xFFFF) != g_ViewModelOwner || !g_ArmsUsable || !IsPlayerWithArms(player))
-            return oGhostDrawModel(renderable, flags, instance);
-        const int depth = PortalDepth();
-        const bool through = player[kPlayer_ViewThroughPortal] != 0;
-        bool ownSight = depth == 0 && through;
-        if (depth == 1 && !through)
-        {
-            auto portal = *reinterpret_cast<uint8_t **>(static_cast<uint8_t *>(renderable) - kPlayer_Renderable + kGhost_Portal);
-            ownSight = portal && ViewPortal() == portal + kPortal_ViewId;
-        }
-        if (!ownSight)
-            return oGhostDrawModel(renderable, flags, instance);
-        g_ForceGhost = true;
-        if (flags & kStudio_ShadowFlags) // Chell's shadow, as for the player
-        {
-            const int shadow = oGhostDrawModel(renderable, flags, instance);
-            g_ForceGhost = false;
-            return shadow;
-        }
-        const int result = DrawWithArms(player, oGhostDrawModel, renderable, flags, instance);
-        g_ForceGhost = false;
-        static int loggedDepth = -1, loggedResult = -1;
-        if ((depth != loggedDepth || result != loggedResult) && VerboseLog())
-        {
-            std::cout << "[Arms] player's copy in a portal with arms at depth " << depth << (result ? ": drawn" : ": not drawn") << "\n";
-            loggedDepth = depth;
-            loggedResult = result;
-        }
-        return result;
+        const int pass = flags & kStudio_Translucent ? 2 : 1;
+        if (!g_ArmsInViewModels || (g_ArmsPasses & pass))
+            return;
+        g_ArmsPasses |= pass;
+        void *player = g_ViewModelOwner;
+        void *renderable = static_cast<uint8_t *>(player) + kPlayer_Renderable;
+        const uint8_t instance[16] = { 255 }; // RenderableInstance_t: the alpha
+        float color[3] = { 1, 1, 1 };
+        CallVirtual<void>(renderable, kRenderable_GetColorModulation, color);
+        CallVirtual<void>(g_RenderView, kRenderView_SetColorModulation, static_cast<const float *>(color));
+        CallVirtual<void>(g_RenderView, kRenderView_SetBlend, 1.0f);
+        g_MovingArms = ToEyeSide(g_ToEyeSide);
+        static bool loggedMoving = false;
+        if (g_MovingArms != loggedMoving && VerboseLog())
+            std::cout << "[Arms] " << (g_MovingArms ? "eye through a portal: arms moved to its side" : "eye back on the player's side") << "\n";
+        loggedMoving = g_MovingArms;
+        DrawWithArms(player, oPlayerDrawModel, renderable, kStudio_TwoPass | flags, instance);
+        g_MovingArms = false;
     }
 
-    bool hkGhostCheck(void *ghost)
+    void hkDrawViewModelList(void *viewRender, void *list, int flags)
     {
-        return oGhostCheck(ghost) || g_ForceGhost;
+        DrawArmsWithGun(flags);
+        oDrawViewModelList(viewRender, list, flags);
+    }
+
+    // The arms in the eyes' main view (not in portals' views), with the gun: also where the game
+    // draws no gun (then in the world).
+    void hkDrawViewModels(void *viewRender, const void *view, bool drawViewmodel)
+    {
+        void *player = g_ViewModelOwner;
+        g_ArmsInViewModels = g_ArmsUsable && IsPlayerWithArms(player) && PortalDepth() == 0;
+        g_ArmsPasses = 0;
+        oDrawViewModels(viewRender, view, drawViewmodel);
+        DrawArmsWithGun(0);
+        DrawArmsWithGun(kStudio_Translucent);
+        g_ArmsInViewModels = false;
     }
 
     // The third-person gun doesn't show where the player has arms: they hold the first-person one.
@@ -464,7 +505,11 @@ namespace StrataHooks
             g_BonesCache = nullptr;
         }
         if (applied && g_DrawingEyes)
+        {
+            if (g_MovingArms)
+                MoveBones(bones, count, g_ToEyeSide);
             g_CacheHoldsEyes = true;
+        }
         else
             memcpy(bones, g_GameBones.data(), count * sizeof(matrix3x4_t));
     }
@@ -511,13 +556,18 @@ namespace StrataHooks
         void **clone = g_ArmsHooked ? FindCheckedVTable("client.dll", "C_CombatWeaponClone", 45, kPlayer_Renderable) : nullptr;
         if (g_ArmsHooked && !(clone && InstallArmsHook("WeaponClone DrawModel", clone[kRenderable_DrawModel], &hkCloneDrawModel, oCloneDrawModel)))
             std::cout << "[Hooks] C_CombatWeaponClone not hooked, the third-person gun shows with the arms\n";
-        void **ghost = g_ArmsHooked ? FindCheckedVTable("client.dll", "C_PortalGhostRenderable", 45, kPlayer_Renderable) : nullptr;
-        if (g_ArmsHooked && !(ghost && InstallArmsHook("PortalGhost DrawModel", ghost[kRenderable_DrawModel], &hkGhostDrawModel, oGhostDrawModel)))
-            std::cout << "[Hooks] C_PortalGhostRenderable not hooked, the arms end at portals\n";
-        uint8_t *ghostCheck = ghost && oGhostDrawModel ? CallTarget(static_cast<uint8_t *>(ghost[kRenderable_DrawModel]) + kGhostDraw_CheckCallOffset) : nullptr;
-        if (oGhostDrawModel && !(ghostCheck && memcmp(ghostCheck, kGhostCheck_Start, sizeof(kGhostCheck_Start)) == 0
-                                 && InstallArmsHook("PortalGhost check", ghostCheck, &hkGhostCheck, oGhostCheck)))
-            std::cout << "[Hooks] PortalGhost check not hooked, the arms end at portals one looks through\n";
+        // The arms with the gun, in its depth range: only with both hooks, else in the world.
+        auto client = reinterpret_cast<uint8_t *>(GetModuleHandleA("client.dll"));
+        uint8_t *drawViewModels = client ? client + kDrawViewModels_Rva : nullptr;
+        uint8_t *drawViewModelList = client ? client + kDrawViewModelList_Rva : nullptr;
+        g_RenderView = g_StrataGame->GetInterface("engine.dll", "VEngineRenderView014");
+        if (g_ArmsHooked && g_RenderView && drawViewModels && memcmp(drawViewModels, kDrawViewModels_Start, sizeof(kDrawViewModels_Start)) == 0
+            && memcmp(drawViewModelList, kDrawViewModelList_Start, sizeof(kDrawViewModelList_Start)) == 0
+            && InstallArmsHook("DrawViewModels", drawViewModels, &hkDrawViewModels, oDrawViewModels)
+            && InstallArmsHook("DrawViewModelList", drawViewModelList, &hkDrawViewModelList, oDrawViewModelList))
+            g_ArmsWithGun = true;
+        else if (g_ArmsHooked)
+            std::cout << "[Hooks] DrawViewModels not hooked, the arms are drawn with the world\n";
         if (g_ArmsHooked && !InstallArmsHook("GetRenderBounds", playerRenderable[kRenderable_GetRenderBounds], &hkGetRenderBounds, oGetRenderBounds))
             std::cout << "[Hooks] GetRenderBounds not hooked, the arms vanish when the player is out of view\n";
     }

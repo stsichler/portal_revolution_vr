@@ -21,11 +21,6 @@ namespace D3D11Hooks
     extern std::function<void(IDXGISwapChain *swapChain)> Present_Pre_Callback;
     extern std::function<void(IDXGISwapChain *swapChain)> Present_Post_Callback;
 
-    // While on, viewports the game squeezes into the front of the depth range get all of it:
-    // Source draws the viewmodel (the gun) with 0..0.1, in front of everything, also of the
-    // player's arms. False if the hook for it is missing.
-    bool FullDepthRange(bool on);
-
     // Writes a marker into the frame trace, if one is running (F11, see d3d11_hooks.cpp; only
     // with PRVR_DIAGNOSTICS, i.e. not in Release).
     void TraceNote(const char *note);
